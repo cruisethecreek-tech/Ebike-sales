@@ -878,11 +878,12 @@ giftForm.addEventListener('submit', async function(e) {
       redirect: 'follow'
     });
 
-    let refId = '';
-    try {
-      const data = await res.json();
-      if (data && data.id) refId = data.id;
-    } catch (_) {}
+    let data = null;
+    try { data = await res.json(); } catch (_) {}
+    if (!data || data.ok !== true || !data.id) {
+      throw new Error('Gift card request not recorded: ' + JSON.stringify(data));
+    }
+    const refId = data.id;
 
     giftForm.reset();
     document.querySelector('input[name="tierOption"][value="1500"]').checked = true;
