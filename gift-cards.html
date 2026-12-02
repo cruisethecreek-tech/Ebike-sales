@@ -759,7 +759,8 @@ footer .foot-links{margin:12px 0 6px;display:flex;justify-content:center;gap:16p
 </footer>
 
 <script>
-const SUBMIT_URL = 'https://script.google.com/macros/s/AKfycbwXv6r6Me-mdp9WFjCHQYDHcgEKbny-9_K8TX-yGgW40yTONhz6kAs3H96xM0tEDAhcJA/exec';
+// Saved to Supabase (gift_cards) and emailed by the portal. See portal/app/api/gift-cards.
+const SUBMIT_URL = 'https://portal.cruisethecreek.com/api/gift-cards';
 
 function onTierPillChange() {
   const selected = document.querySelector('input[name="tierOption"]:checked').value;
@@ -854,7 +855,6 @@ giftForm.addEventListener('submit', async function(e) {
   submitBtn.textContent = 'Submitting Request…';
 
   const payload = {
-    action: 'giftCardRequest',
     tier: tierName,
     amount: finalAmount,
     bonusPerks: bonusPerks,
@@ -881,6 +881,13 @@ giftForm.addEventListener('submit', async function(e) {
     let data = null;
     try { data = await res.json(); } catch (_) {}
     if (!data || data.ok !== true || !data.id) {
+      if (data && data.error) {
+        // The server said why (bad email, too many requests, ...): show that.
+        showFormMsg('error', String(data.error).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Request E-Bike Gift Certificate →';
+        return;
+      }
       throw new Error('Gift card request not recorded: ' + JSON.stringify(data));
     }
     const refId = data.id;
