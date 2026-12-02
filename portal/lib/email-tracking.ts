@@ -19,6 +19,7 @@ export const EMAIL_KIND_LABELS: Record<string, string> = {
   service_ticket: 'Service ticket received',
   ticket_reply: 'Reply to service ticket',
   repair_stage: 'Repair tracker update',
+  gift_card_request: 'Gift card request received',
 }
 
 export function newEmailToken(): string {

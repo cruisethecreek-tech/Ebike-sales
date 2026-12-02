@@ -579,8 +579,14 @@
   </main>
 
   <script>
-    // Live Google Apps Script Endpoint
-    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwXv6r6Me-mdp9WFjCHQYDHcgEKbny-9_K8TX-yGgW40yTONhz6kAs3H96xM0tEDAhcJA/exec';
+    // Gift card registry (portal API, backed by Supabase gift_cards table)
+    const VERIFY_URL = 'https://portal.cruisethecreek.com/api/gift-cards/verify';
+
+    // Everything shown comes from the URL or the registry: escape it before
+    // it goes into innerHTML.
+    function esc(v) {
+      return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
 
     const inputEl = document.getElementById('certCodeInput');
     const btnEl = document.getElementById('verifyBtn');
@@ -618,7 +624,7 @@
       }
 
       try {
-        const queryUrl = `${APPS_SCRIPT_URL}?action=verifyGiftCard&code=${encodeURIComponent(rawCode)}`;
+        const queryUrl = `${VERIFY_URL}?code=${encodeURIComponent(rawCode)}`;
         const res = await fetch(queryUrl);
         const data = await res.json();
 
@@ -637,7 +643,9 @@
       }
     }
 
-    function renderServerResult(card) {
+    function renderServerResult(raw) {
+      const card = {};
+      for (const k in raw) card[k] = typeof raw[k] === 'string' ? esc(raw[k]) : raw[k];
       const status = (card.status || 'pending_payment').toLowerCase();
       let statusClass = 'status-paid';
       let statusLabel = '✓ Active & Fully Paid';
@@ -659,6 +667,15 @@
         noticeHtml = `
           <div class="notice-box">
             <strong>Action Required — Payment Not Confirmed:</strong> An intake request was submitted for this certificate, but payment via Stripe or shop counter has not yet been completed. <strong>This card holds $0.00 redemption value until payment is confirmed.</strong>
+          </div>
+        `;
+      } else if (status === 'cancelled' || status === 'void') {
+        statusClass = 'status-invalid';
+        statusLabel = '✕ Cancelled / Void';
+        headlineAmount = '$0.00 (Void)';
+        noticeHtml = `
+          <div class="notice-box">
+            <strong>Cancelled:</strong> This certificate was cancelled and holds no redemption value. Questions? Text our shop desk at (330) 406-9686.
           </div>
         `;
       } else if (status === 'redeemed') {
@@ -730,6 +747,8 @@
     }
 
     function renderInvalidResult(code, message) {
+      code = esc(code);
+      message = esc(message);
       resultEl.innerHTML = `
         <div class="status-card status-invalid">
           <div class="badge-bar">
