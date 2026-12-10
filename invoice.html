@@ -1133,6 +1133,20 @@
                     </div>
                 </div>
 
+                <!-- Gift card requests from gift-cards.html, waiting for an invoice -->
+                <div class="form-section" id="giftCardSection">
+                    <details id="giftCardPanel" ontoggle="if (this.open) loadGiftCardRequests()">
+                        <summary style="cursor:pointer; display:flex; justify-content:space-between; align-items:center; list-style:none;">
+                            <span class="section-title" style="margin:0;">🎁 Gift Card Requests</span>
+                            <span id="giftCardBadge" style="font-size:0.75rem; color:var(--op-text-dim);">Click to load</span>
+                        </summary>
+                        <div style="display:flex; justify-content:flex-end; margin-top:0.6rem;">
+                            <button type="button" onclick="loadGiftCardRequests()" style="font-size:0.75rem; padding:0.35rem 0.7rem; border-radius:6px; border:1px solid #C9A96E; background:transparent; color:var(--op-gold-text); cursor:pointer;">↻ Refresh</button>
+                        </div>
+                        <div id="giftCardList" style="margin-top:0.6rem; font-size:0.85rem;"></div>
+                    </details>
+                </div>
+
                 <div class="form-section">
                     <div class="section-title">Bill To</div>
 
@@ -4039,6 +4053,106 @@
             showCustomerPortalLink(c);
             setReturningCustomer(true);
             updateInvoicePreview();
+        }
+
+        // ── Gift card requests ───────────────────────────────────────
+        // Requests from gift-cards.html are saved in the portal's gift_cards
+        // table as pending_payment. This lists them and starts an invoice for
+        // one. The line item carries the code (GC-XXXX-XXXX): when the invoice
+        // reaches the portal, a database trigger links it to the gift card,
+        // and marks the gift card paid once the invoice is paid.
+        var giftCardRequests = [];
+
+        function giftMoney(n) {
+            return '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+        }
+
+        function loadGiftCardRequests() {
+            var list = document.getElementById('giftCardList');
+            var badge = document.getElementById('giftCardBadge');
+            list.innerHTML = '<div style="color:var(--op-text-dim);">Loading…</div>';
+            fetch(PORTAL_URL + '/api/gift-cards/pending', { headers: portalHeaders() })
+                .then(function (r) {
+                    if (portalAuthFailed(r)) throw new Error('admin key rejected');
+                    return r.json().then(function (d) {
+                        if (!r.ok || !d || d.ok !== true) throw new Error((d && d.error) || ('HTTP ' + r.status));
+                        return d;
+                    });
+                })
+                .then(function (d) {
+                    giftCardRequests = d.giftCards || [];
+                    var waiting = giftCardRequests.filter(function (g) { return !g.invoice_number; }).length;
+                    badge.textContent = giftCardRequests.length
+                        ? waiting + ' need an invoice · ' + giftCardRequests.length + ' unpaid'
+                        : 'None waiting';
+                    renderGiftCardRequests();
+                })
+                .catch(function (err) {
+                    badge.textContent = 'Could not load';
+                    list.innerHTML = '<div style="color:#e57373;">Could not load gift card requests (' + escapeHtml(err.message) + ').</div>';
+                });
+        }
+
+        function renderGiftCardRequests() {
+            var list = document.getElementById('giftCardList');
+            if (!giftCardRequests.length) {
+                list.innerHTML = '<div style="color:var(--op-text-dim);">No unpaid gift card requests.</div>';
+                return;
+            }
+            list.innerHTML = giftCardRequests.map(function (g, i) {
+                var when = new Date(g.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                var state = g.invoice_number
+                    ? '<span style="color:var(--op-ok-text);">Invoiced: ' + escapeHtml(g.invoice_number) + ' · awaiting payment</span>'
+                    : '<span style="color:var(--op-gold-text);">Needs invoice</span>';
+                return '<div style="display:flex; gap:0.6rem; justify-content:space-between; align-items:center; padding:0.55rem 0; border-top:1px solid var(--op-border);">' +
+                    '<div style="min-width:0;">' +
+                        '<div><strong>' + escapeHtml(g.buyer_name) + '</strong> · ' + giftMoney(g.amount) +
+                            (g.tier ? ' · ' + escapeHtml(g.tier) : '') + '</div>' +
+                        '<div style="font-size:0.75rem; color:var(--op-text-dim);">' + escapeHtml(g.code) + ' · ' + when +
+                            (g.recipient_name ? ' · for ' + escapeHtml(g.recipient_name) : '') + ' · ' + state + '</div>' +
+                    '</div>' +
+                    '<button type="button" onclick="startGiftCardInvoice(' + i + ')" style="flex-shrink:0; font-size:0.75rem; padding:0.4rem 0.7rem; border-radius:6px; border:1px solid #C9A96E; background:#C9A96E; color:#1A2E1C; font-weight:700; cursor:pointer;">' +
+                        (g.invoice_number ? 'Invoice again' : 'Start invoice') + '</button>' +
+                '</div>';
+            }).join('');
+        }
+
+        function startGiftCardInvoice(i) {
+            var g = giftCardRequests[i];
+            if (!g) return;
+            if (g.invoice_number && !confirm(g.code + ' already has invoice ' + g.invoice_number +
+                    '. Start another one anyway? (Usually you would open ' + g.invoice_number + ' instead.)')) return;
+
+            resetForm();
+            setCustomerMode('new');
+            document.getElementById('customerName').value = g.buyer_name || '';
+            document.getElementById('customerEmail').value = g.buyer_email || '';
+            document.getElementById('customerPhone').value = g.buyer_phone || '';
+
+            // Keep the code in the description: it is how the portal links
+            // this invoice back to the gift card.
+            var tier = (g.tier || 'Holiday E-Bike Gift Certificate').replace(/\s*\(\$[\d,.]+\)\s*$/, '');
+            addLineItem('E-Bike Gift Certificate — ' + tier + ' (' + g.code + ')', 1, Number(g.amount));
+
+            // A gift certificate is a stored value, not a taxable sale; tax is
+            // charged on the bike when it is redeemed.
+            var noTax = document.getElementById('noTaxToggle');
+            if (noTax) noTax.checked = true;
+
+            var notes = ['Gift certificate ' + g.code + ' — ' + giftMoney(g.amount) + ' toward any e-bike.'];
+            if (g.bonus_perks) notes.push('Included: ' + g.bonus_perks + '.');
+            if (g.recipient_name) notes.push('For: ' + g.recipient_name + (g.occasion ? ' (' + g.occasion + ')' : '') + '.');
+            if (g.spring_target) notes.push('Spring rollout: ' + g.spring_target + '.');
+            notes.push(g.delivery_method === 'physical'
+                ? 'Presentation: Deluxe envelope (pickup or mailed).'
+                : 'Presentation: Printable digital PDF.');
+            notes.push('Certificate is issued once payment is received.');
+            document.getElementById('customerNotes').value = notes.join('\n');
+
+            updateInvoicePreview();
+            document.getElementById('giftCardPanel').open = false;
+            document.getElementById('customerName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+            showStatus('Invoice started for gift card ' + g.code + '. Check the details, then create the payment link.', 'success');
         }
 
         // Referrals only count on a new customer's first purchase, so picking
