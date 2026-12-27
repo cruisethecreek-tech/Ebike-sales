@@ -1,22 +1,66 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { corsFor } from '@/lib/api-auth'
+import { corsFor, requireAdminKey } from '@/lib/api-auth'
 import { createServiceClient } from '@/lib/supabase/service'
 import { sendMail } from '@/lib/mailer'
 import { logEmail, newEmailToken } from '@/lib/email-tracking'
-import { buyerEmail, newGiftCardCode, parseGiftCardRequest, staffEmail, staffRecipients } from '@/lib/gift-cards'
+import {
+  buyerEmail,
+  newGiftCardCode,
+  normalizeGiftCardCode,
+  parseGiftCardRequest,
+  staffEmail,
+  staffRecipients,
+} from '@/lib/gift-cards'
 
-// Gift certificate request from gift-cards.html. Public: no admin key.
+// Gift certificate requests (gift-cards.html -> invoice.html).
 //
-//   POST /api/gift-cards  { buyerName, buyerEmail, amount, termsAgreed, ... }
+//   POST /api/gift-cards  (public: storefront form)
 //   → { ok: true, id: "GC-XXXX-XXXX", emailed: true }
 //
-// The row is the record; the emails are notifications. So a failed email
-// still answers ok (the shop sees the row), but a failed insert does not.
+//   GET  /api/gift-cards  (staff only: x-ctc-admin-key, used by invoice.html)
+//   → { ok: true, giftCards: [...] }
 
 const PER_EMAIL_PER_HOUR = 3
 
 export async function OPTIONS(req: Request) {
   return new NextResponse(null, { status: 204, headers: corsFor(req) })
+}
+
+export async function GET(req: NextRequest) {
+  const denied = requireAdminKey(req)
+  if (denied) return denied
+  const cors = corsFor(req)
+
+  const db = createServiceClient()
+  const rawCode = req.nextUrl.searchParams.get('code')
+  if (rawCode) {
+    const code = normalizeGiftCardCode(rawCode)
+    if (!code) {
+      return NextResponse.json({ ok: false, error: 'Invalid gift card code.' }, { status: 400, headers: cors })
+    }
+    const { data, error } = await db.from('gift_cards').select('*').eq('code', code).maybeSingle()
+    if (error) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500, headers: cors })
+    }
+    return NextResponse.json({ ok: true, giftCards: data ? [data] : [] }, { headers: cors })
+  }
+
+  const status = (req.nextUrl.searchParams.get('status') || 'pending_payment').trim()
+  let query = db
+    .from('gift_cards')
+    .select('code, created_at, status, amount, tier, bonus_perks, buyer_name, buyer_phone, buyer_email, recipient_name, occasion, message, delivery_method, spring_target, bike_interests')
+    .order('created_at', { ascending: false })
+    .limit(50)
+
+  if (status && status !== 'all') {
+    query = query.eq('status', status)
+  }
+
+  const { data, error } = await query
+  if (error) {
+    return NextResponse.json({ ok: false, error: error.message }, { status: 500, headers: cors })
+  }
+  return NextResponse.json({ ok: true, giftCards: data || [] }, { headers: cors })
 }
 
 export async function POST(req: NextRequest) {

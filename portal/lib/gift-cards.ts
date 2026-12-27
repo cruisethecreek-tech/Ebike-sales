@@ -27,6 +27,19 @@ export function normalizeGiftCardCode(raw: unknown): string | null {
   return `GC-${bare.slice(0, 4)}-${bare.slice(4)}`
 }
 
+/** Pull every distinct GC-XXXX-XXXX code mentioned in invoice line items or notes. */
+export function giftCardCodesFromText(...inputs: unknown[]): string[] {
+  const found = new Set<string>()
+  for (const input of inputs) {
+    const s = typeof input === 'string' ? input : JSON.stringify(input ?? '')
+    for (const m of s.matchAll(/\bGC[\s-]?([A-Z0-9]{4})[\s-]?([A-Z0-9]{4})\b/gi)) {
+      const norm = normalizeGiftCardCode(`GC-${m[1]}-${m[2]}`)
+      if (norm) found.add(norm)
+    }
+  }
+  return [...found]
+}
+
 export const MIN_AMOUNT = 50
 export const MAX_AMOUNT = 20000
 
@@ -119,6 +132,7 @@ export function staffEmail(code: string, r: GiftCardRequest) {
       '',
       'ACTION REQUIRED',
       `Send ${r.buyer_name} a Stripe payment link for ${money(r.amount)}.`,
+      `Open pre-filled invoice: https://www.cruisethecreek.com/invoice.html?giftcard=${code}`,
       `Once paid, set status to "paid" on ${code} in the gift_cards table and issue the certificate.`,
     ].join('\n'),
   }

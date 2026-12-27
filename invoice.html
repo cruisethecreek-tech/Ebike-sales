@@ -1274,6 +1274,7 @@
                                 <option value="bike">Bike</option>
                                 <option value="accessory">Accessories</option>
                                 <option value="apparel">Apparel</option>
+                                <option value="giftcard">Gift Card / Certificate</option>
                             </optgroup>
                             <optgroup label="Install">
                                 <option value="installation">Bike Install</option>
@@ -2685,6 +2686,160 @@
             { name: 'CreekGuard GPS Tracker + Install (Cruise the Creek customer)', price: 149.00 },
             { name: 'CreekGuard Free Bike Lock (included with CreekGuard)', price: 0.00 }
         ];
+        // Gift cards & Holiday E-Bike Certificates (gift-cards.html). Fixed
+        // packages stay available offline, and pending requests from the
+        // portal's gift_cards table appear above them when loaded.
+        var GIFTCARD_ITEMS = [
+            { name: 'Holiday E-Bike Gift Certificate — The Trailblazer ($1,500)', price: 1500.00 },
+            { name: 'Holiday E-Bike Gift Certificate — The VIP Adventure ($2,000)', price: 2000.00 },
+            { name: 'E-Bike Gift Certificate — Ride Credit ($1,000)', price: 1000.00 },
+            { name: 'E-Bike Gift Certificate — Shop & Gear Credit ($500)', price: 500.00 },
+            { name: 'E-Bike Gift Certificate — Custom Amount', price: 0.00, customAmount: true }
+        ];
+        var pendingGiftCardsCache = [];
+        var pendingGiftCardsLoaded = false;
+
+        function isGiftCardDescription(desc) {
+            return /\b(gift\s*(card|certificate)s?|holiday\s*certificates?|GC-[A-Z0-9]{4}-[A-Z0-9]{4})\b/i.test(String(desc || ''));
+        }
+
+        // Gift card issuance is non-taxable stored value (sales tax applies
+        // when redeemed on merchandise). Auto-check tax-exempt when every
+        // line item on the invoice is a gift card / certificate.
+        function autoExemptTaxIfAllGiftCards() {
+            var rows = document.querySelectorAll('.line-item');
+            if (!rows.length) return;
+            var allGiftCards = true;
+            rows.forEach(function (row) {
+                var desc = (row.querySelector('.description') && row.querySelector('.description').value || '').trim();
+                if (desc && !isGiftCardDescription(desc)) allGiftCards = false;
+            });
+            if (allGiftCards) {
+                var noTaxEl = document.getElementById('noTaxToggle');
+                if (noTaxEl && !noTaxEl.checked) {
+                    noTaxEl.checked = true;
+                    updateInvoicePreview();
+                }
+            }
+        }
+
+        function loadPendingGiftCards(promptForKey, onDone) {
+            var k = portalKey(!!promptForKey);
+            if (!k) {
+                if (typeof onDone === 'function') onDone();
+                return;
+            }
+            fetch('https://portal.cruisethecreek.com/api/gift-cards?status=pending_payment', {
+                headers: { 'x-ctc-admin-key': k }
+            })
+                .then(function (r) {
+                    if (portalAuthFailed(r)) return null;
+                    return r.ok ? r.json() : null;
+                })
+                .then(function (data) {
+                    if (data && data.ok && Array.isArray(data.giftCards)) {
+                        pendingGiftCardsCache = data.giftCards;
+                        pendingGiftCardsLoaded = true;
+                    }
+                    if (typeof onDone === 'function') onDone();
+                })
+                .catch(function () {
+                    if (typeof onDone === 'function') onDone();
+                });
+        }
+
+        function renderGiftCardPickerOptions() {
+            var itemPicker = document.getElementById('itemPicker');
+            if (!itemPicker) return;
+            itemPicker.innerHTML = '<option value="">Select a gift card or request…</option>';
+
+            if (pendingGiftCardsCache.length > 0) {
+                var reqGroup = document.createElement('optgroup');
+                reqGroup.label = '⏳ Pending Website Requests (auto-fills buyer)';
+                pendingGiftCardsCache.forEach(function (gc, idx) {
+                    var opt = document.createElement('option');
+                    opt.value = 'req:' + idx;
+                    var amt = '$' + (Number(gc.amount) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+                    opt.textContent = gc.code + ' — ' + (gc.buyer_name || 'Buyer') + ' (' + amt + (gc.tier ? ' · ' + gc.tier : '') + ')';
+                    reqGroup.appendChild(opt);
+                });
+                itemPicker.appendChild(reqGroup);
+            }
+
+            var pkgGroup = document.createElement('optgroup');
+            pkgGroup.label = '🎁 Gift Card & Certificate Packages';
+            GIFTCARD_ITEMS.forEach(function (item, idx) {
+                var opt = document.createElement('option');
+                opt.value = String(idx);
+                opt.textContent = item.name;
+                pkgGroup.appendChild(opt);
+            });
+            itemPicker.appendChild(pkgGroup);
+        }
+
+        function applyGiftCardRequestToInvoice(gc) {
+            if (!gc) return;
+            // Switch to new/direct entry without wiping if same buyer, and fill Bill To
+            var curName = (document.getElementById('customerName').value || '').trim();
+            var curEmail = (document.getElementById('customerEmail').value || '').trim();
+            if (!curName && !curEmail) {
+                setCustomerMode('new');
+            }
+            if (gc.buyer_name) document.getElementById('customerName').value = gc.buyer_name;
+            if (gc.buyer_email) document.getElementById('customerEmail').value = gc.buyer_email;
+            if (gc.buyer_phone) document.getElementById('customerPhone').value = gc.buyer_phone;
+
+            var tierLabel = (gc.tier && String(gc.tier).trim()) || ('$' + (Number(gc.amount) || 0).toLocaleString());
+            var desc = /certificate|gift\s*card/i.test(tierLabel)
+                ? (tierLabel + ' (' + gc.code + ')')
+                : ('Holiday E-Bike Gift Certificate — ' + tierLabel + ' (' + gc.code + ')');
+
+            // Remove an empty default row before adding the certificate
+            document.querySelectorAll('.line-item').forEach(function (row) {
+                var d = (row.querySelector('.description') && row.querySelector('.description').value || '').trim();
+                var p = parseFloat(row.querySelector('.price') && row.querySelector('.price').value) || 0;
+                if (!d && p === 0) row.remove();
+            });
+
+            addLineItem(desc, 1, Number(gc.amount) || 0);
+
+            var notesEl = document.getElementById('customerNotes');
+            if (notesEl && notesEl.value.indexOf(gc.code) === -1) {
+                var parts = ['Gift Certificate Code: ' + gc.code];
+                if (gc.recipient_name) parts.push('Recipient: ' + gc.recipient_name);
+                if (gc.bonus_perks) parts.push('Included Perks: ' + gc.bonus_perks);
+                if (gc.spring_target) parts.push('Spring-Start Rollout: ' + gc.spring_target);
+                var summary = parts.join(' · ');
+                notesEl.value = notesEl.value.trim() ? (notesEl.value.trim() + '\n' + summary) : summary;
+            }
+
+            autoExemptTaxIfAllGiftCards();
+            updateInvoicePreview();
+            showStatus('Loaded gift card request ' + gc.code + ' for ' + (gc.buyer_name || gc.buyer_email) + ' (tax-exempt gift certificate).', 'success');
+        }
+
+        function loadGiftCardByCode(rawCode) {
+            var code = String(rawCode || '').trim();
+            if (!code) return;
+            fetch('https://portal.cruisethecreek.com/api/gift-cards?code=' + encodeURIComponent(code), {
+                headers: portalHeaders()
+            })
+                .then(function (r) {
+                    if (portalAuthFailed(r)) return null;
+                    return r.ok ? r.json() : null;
+                })
+                .then(function (data) {
+                    var hit = data && data.ok && Array.isArray(data.giftCards) ? data.giftCards[0] : null;
+                    if (hit) {
+                        applyGiftCardRequestToInvoice(hit);
+                    } else {
+                        showStatus('Could not find gift card request ' + code + ' in the portal.', 'error');
+                    }
+                })
+                .catch(function (err) {
+                    showStatus('Could not load gift card request ' + code + ' (' + err + ').', 'error');
+                });
+        }
 
         // When the JSONP catalog fetch fails (Project C handler is offline
         // or returning a stub instead of bikes/accessories/apparel),
@@ -2873,6 +3028,22 @@
                 return;
             }
 
+            if (cat === 'giftcard') {
+                renderGiftCardPickerOptions();
+                itemPicker.disabled = false;
+                addBtn.disabled = true;
+                if (!pendingGiftCardsLoaded) {
+                    loadPendingGiftCards(true, function () {
+                        if (document.getElementById('categoryPicker').value === 'giftcard') {
+                            var prev = itemPicker.value;
+                            renderGiftCardPickerOptions();
+                            if (prev) itemPicker.value = prev;
+                        }
+                    });
+                }
+                return;
+            }
+
             let list = [];
             if (cat === 'bike') list = catalogCache.bikes;
             else if (cat === 'accessory') list = catalogCache.accessories;
@@ -3027,12 +3198,14 @@
         function onItemChange() {
             const itemPicker = document.getElementById('itemPicker');
             const v = itemPicker.value;
-            if (document.getElementById('categoryPicker').value === 'bike') {
+            const cat = document.getElementById('categoryPicker').value;
+            if (cat === 'bike') {
                 if (v === '__brands') { renderBikeBrands(); }
                 else if (v.indexOf('brand:') === 0) { renderBikesOfBrand(v.slice(6)); }
             }
-            document.getElementById('addFromPickerBtn').disabled = isNaN(parseInt(itemPicker.value, 10)) &&
-                document.getElementById('categoryPicker').value !== 'custom';
+            const isGiftReq = cat === 'giftcard' && v.indexOf('req:') === 0 && !isNaN(parseInt(v.slice(4), 10));
+            document.getElementById('addFromPickerBtn').disabled =
+                !isGiftReq && isNaN(parseInt(itemPicker.value, 10)) && cat !== 'custom';
             updateColorPicker();
         }
 
@@ -3246,6 +3419,42 @@
 
             if (cat === 'delivery') {
                 showDeliveryCalc();
+                resetPicker();
+                return;
+            }
+
+            if (cat === 'giftcard') {
+                const rawVal = itemPicker.value;
+                if (rawVal.indexOf('req:') === 0) {
+                    const reqIdx = parseInt(rawVal.slice(4), 10);
+                    if (!isNaN(reqIdx) && pendingGiftCardsCache[reqIdx]) {
+                        applyGiftCardRequestToInvoice(pendingGiftCardsCache[reqIdx]);
+                        resetPicker();
+                    }
+                    return;
+                }
+                const gcIdx = parseInt(rawVal, 10);
+                if (isNaN(gcIdx) || !GIFTCARD_ITEMS[gcIdx]) return;
+                const gcItem = GIFTCARD_ITEMS[gcIdx];
+                // Clear empty placeholder row if present
+                document.querySelectorAll('.line-item').forEach(function (row) {
+                    var d = (row.querySelector('.description') && row.querySelector('.description').value || '').trim();
+                    var p = parseFloat(row.querySelector('.price') && row.querySelector('.price').value) || 0;
+                    if (!d && p === 0) row.remove();
+                });
+                addLineItem(gcItem.name, 1, gcItem.price);
+                autoExemptTaxIfAllGiftCards();
+                if (gcItem.customAmount) {
+                    const rows = document.querySelectorAll('.line-item');
+                    const lastRow = rows[rows.length - 1];
+                    if (lastRow) {
+                        const priceInput = lastRow.querySelector('.price');
+                        if (priceInput) {
+                            priceInput.focus();
+                            priceInput.select();
+                        }
+                    }
+                }
                 resetPicker();
                 return;
             }
@@ -4708,6 +4917,7 @@
         const discountParam = urlParams.get('discount') || urlParams.get('promo');
         const refParam = urlParams.get('ref') || urlParams.get('code');
         const serviceParam = urlParams.get('service');
+        const giftcardParam = urlParams.get('giftcard') || urlParams.get('gc');
         // The portal's customer card used to send ?customer= for the name;
         // accept it too so a link opened from an older tab still fills it.
         const nameParam = urlParams.get('name') || urlParams.get('customerName') || urlParams.get('customer');
@@ -4769,6 +4979,10 @@
         syncThemeButton();
         loadCatalog();
         loadExistingCustomers();
+        loadPendingGiftCards(false);
+        if (giftcardParam && !viewParam && !editParam) {
+            loadGiftCardByCode(giftcardParam);
+        }
         // Wix shop orders (WIX-…) were imported into the portal only and have
         // no Sheet row, so there is nothing here to open. Say so and link the
         // portal copy, rather than falling through to a blank new invoice.

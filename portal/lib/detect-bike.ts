@@ -31,6 +31,7 @@ export const NOT_A_BIKE = [
   'delivery', 'build', 'repair', 'labor', 'labour', 'diagnostic',
   'lock', 'helmet', 'mirror', 'basket', 'bag', 'battery', 'charger',
   'throttle', 'tire', 'tube', 'pedal', 'rack', 'shipping', 'freight',
+  'gift card', 'gift certificate', 'certificate',
 ]
 
 /** Words that mark a parenthetical as a note about the deal, not the bike. */

@@ -12,7 +12,14 @@ test('service lines the shop actually writes are recognised', () => {
 })
 
 test('accessories are not service', () => {
-  for (const d of ['Mirror', 'Standard Helmet', 'Rear Bag', 'Gift Card']) assert.ok(!isServiceLine(d), d)
+  for (const d of [
+    'Mirror',
+    'Standard Helmet',
+    'Rear Bag',
+    'Gift Card',
+    'Holiday E-Bike Gift Certificate — The Trailblazer ($1,500) (GC-5WVS-PKTU)',
+    'Holiday Gift Certificate with Free Assembly & Tune-up',
+  ]) assert.ok(!isServiceLine(d), d)
 })
 
 test('a bike on file wins over everything', () => {

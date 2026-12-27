@@ -22,4 +22,6 @@ test('existing rules hold', () => {
     { brand: 'Velotric', model: 'Discover M Regular Silver' })
   assert.equal(detectBike('Tune-up'), null)
   assert.equal(detectBike('Velotric spare battery'), null)
+  assert.equal(detectBike('Holiday E-Bike Gift Certificate — The Trailblazer ($1,500) (GC-5WVS-PKTU)'), null)
+  assert.equal(detectBike('E-Bike Gift Card — $500'), null)
 })

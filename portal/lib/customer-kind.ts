@@ -15,8 +15,12 @@ export type CustomerKind = 'bike' | 'service' | 'gear' | 'none'
 const SERVICE_WORDS =
   /\b(repair|tune[\s-]?ups?|bleed|install(ation)?|build|assembl(y|e)|replace(ment)?s?|service|labou?r|adjust(ment)?|diagnos(tic|is)|overhaul|fix|flat|true|truing|inspection|deliver(y)?|pick[\s-]?up|tune)\b/i
 
+const GIFT_CARD_WORDS = /\b(gift\s*(card|certificate)s?|holiday\s*certificates?)\b/i
+
 export function isServiceLine(description: string | null | undefined): boolean {
-  return SERVICE_WORDS.test(String(description || ''))
+  const s = String(description || '')
+  if (GIFT_CARD_WORDS.test(s)) return false
+  return SERVICE_WORDS.test(s)
 }
 
 type InvoiceLike = { items?: unknown }

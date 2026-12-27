@@ -7,6 +7,7 @@ import { APPS_SCRIPT_CMS_URL } from '@/lib/constants'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { notifyReferrerOfPaidPurchase } from '@/lib/referral-email'
 import { removeInvoiceFromSheet } from '@/lib/invoice-removal'
+import { giftCardCodesFromText } from '@/lib/gift-cards'
 
 export type StatusResult = {
   ok: boolean
@@ -105,7 +106,7 @@ export async function updateInvoiceStatus(
     .from('invoices')
     .update(updateData)
     .eq('id', invoiceId)
-    .select('invoice_number, customer_id')
+    .select('invoice_number, customer_id, items')
 
   if (error) return { ok: false, message: error.message }
   if (!rows || rows.length === 0) {
@@ -114,19 +115,30 @@ export async function updateInvoiceStatus(
 
   // Marked paid here rather than in the generator: if this customer was
   // referred, this may be the purchase their referrer should hear about.
+  // Also activate any GC-XXXX-XXXX gift certificates invoiced on this order.
   let referralNote = ''
-  if (status === 'paid' && rows[0].customer_id) {
+  if (status === 'paid') {
     const service = createServiceClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
       { auth: { autoRefreshToken: false, persistSession: false } }
     )
-    const outcome = await notifyReferrerOfPaidPurchase(service, String(rows[0].customer_id))
-    if (outcome.startsWith('email failed')) console.warn(`[referral email] ${outcome}`)
-    // Say what happened to the referrer's email, so a failed one is not silent.
-    if (outcome === 'sent') referralNote = ' Their referrer was emailed a thank-you.'
-    else if (outcome.startsWith('email failed') || outcome === 'referrer has no email on file') {
-      referralNote = ` The referral thank-you to their referrer was not sent (${outcome}); save Paid again to retry.`
+    const gcCodes = giftCardCodesFromText(rows[0].items)
+    if (gcCodes.length > 0) {
+      await service
+        .from('gift_cards')
+        .update({ status: 'paid' })
+        .in('code', gcCodes)
+        .eq('status', 'pending_payment')
+    }
+    if (rows[0].customer_id) {
+      const outcome = await notifyReferrerOfPaidPurchase(service, String(rows[0].customer_id))
+      if (outcome.startsWith('email failed')) console.warn(`[referral email] ${outcome}`)
+      // Say what happened to the referrer's email, so a failed one is not silent.
+      if (outcome === 'sent') referralNote = ' Their referrer was emailed a thank-you.'
+      else if (outcome.startsWith('email failed') || outcome === 'referrer has no email on file') {
+        referralNote = ` The referral thank-you to their referrer was not sent (${outcome}); save Paid again to retry.`
+      }
     }
   }
 

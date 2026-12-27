@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { newGiftCardCode, normalizeGiftCardCode, parseGiftCardRequest, verifyView, buyerEmail, staffEmail } from './gift-cards.ts'
+import { newGiftCardCode, normalizeGiftCardCode, giftCardCodesFromText, parseGiftCardRequest, verifyView, buyerEmail, staffEmail } from './gift-cards.ts'
 
 const good = {
   buyerName: '  Pat Smith ', buyerEmail: 'Pat@Example.com', buyerPhone: '330-555-0100',
@@ -60,4 +60,16 @@ test('emails carry the code and amount', () => {
     assert.ok(m.subject.includes('GC-ABCD-2345'))
     assert.ok(m.text.includes('$1,500'))
   }
+  assert.ok(staffEmail('GC-5WVS-PKTU', r).text.includes('invoice.html?giftcard=GC-5WVS-PKTU'))
+})
+
+test('gift card codes are extracted from invoice items and notes', () => {
+  assert.deepEqual(
+    giftCardCodesFromText(
+      [{ description: 'Holiday E-Bike Gift Certificate — The Trailblazer ($1,500) (GC-5WVS-PKTU)', qty: 1, price: 1500 }],
+      'Gift Certificate Code: gc-5wvs-pktu · Second card GC-ABCD-2345',
+    ),
+    ['GC-5WVS-PKTU', 'GC-ABCD-2345'],
+  )
+  assert.deepEqual(giftCardCodesFromText([{ description: 'Velotric Discover 3', qty: 1, price: 1899 }]), [])
 })

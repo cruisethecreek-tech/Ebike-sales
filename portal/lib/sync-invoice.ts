@@ -6,6 +6,7 @@ import { customerKind } from '@/lib/customer-kind'
 import { logEmail, newEmailToken } from '@/lib/email-tracking'
 import { createClient } from '@supabase/supabase-js'
 import { notifyReferrerOfPaidPurchase } from '@/lib/referral-email'
+import { giftCardCodesFromText } from '@/lib/gift-cards'
 
 /**
  * Put one invoice into the portal: find or make the customer's login, keep
@@ -404,6 +405,22 @@ export async function syncInvoice(body: any): Promise<SyncResult> {
       ? await notifyReferrerOfPaidPurchase(supabase, userId)
       : undefined
 
+    // 6. If a paid invoice carries a gift certificate code (GC-XXXX-XXXX),
+    // flip its row in gift_cards from pending_payment to paid automatically.
+    let giftCardsPaid: string[] = []
+    if (status === 'paid') {
+      const codes = giftCardCodesFromText(lineItems, body.paymentNotes, body.customerNotes)
+      if (codes.length > 0) {
+        const { data: activated } = await supabase
+          .from('gift_cards')
+          .update({ status: 'paid' })
+          .in('code', codes)
+          .eq('status', 'pending_payment')
+          .select('code')
+        giftCardsPaid = (activated || []).map((r: any) => String(r.code))
+      }
+    }
+
     return jsonResult({
         ok: true,
         userId,
@@ -422,6 +439,7 @@ export async function syncInvoice(body: any): Promise<SyncResult> {
         supplierUrlSaved: supplierUrl === undefined ? null : supplierUrl !== '',
         ...(referredBy ? { referredBy } : {}),
         ...(referralEmail && referralEmail !== 'none' ? { referralEmail } : {}),
+        ...(giftCardsPaid.length ? { giftCardsPaid } : {}),
       }, 200)
   } catch (err: any) {
     console.error('Invoice portal sync failed:', err)
